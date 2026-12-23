@@ -201,3 +201,36 @@ Alert when the oldest unsent event is more than 1 minute old.
 **What we do not use it for.** Placing a hold is a direct REST call, because Payment needs the answer before it can continue.
 
 **Note.** With two listeners and 60 payments per second, REST calls from the outbox would be enough. I chose Kafka to practice event-driven design. It becomes worth its cost with more services, more teams or a regular need to replay events.
+
+8. Keeping balances correct when requests overlap
+
+Rule: a user can never spend more than their available balance, even when requests arrive at the same moment.
+
+What goes wrong without protection. Two requests both read "held = $0", both decide there is enough money, and both write "held = $80". The second write replaces the first, so $160 is promised but only $80 is recorded. This is a lost update.
+
+The database rule "held cannot exceed balance" does not catch it, because the recorded $80 looks valid. In our test, 50 holds of $80 were sent at once to a $100 account. Without a lock, 48 were accepted on PostgreSQL and 50 on MySQL. With a lock, exactly 1 was accepted on both. See ADR 0001.
+
+How we prevent it. Ledger does all of this in one transaction:
+
+Lock the account row with SELECT ... FOR UPDATE.
+Return the existing hold if this payment already has one.
+Check the available balance.
+Save the hold and update the held amount.
+
+Every operation that changes a balance locks the account row first, including taking and releasing held money.
+
+Alternative. A single UPDATE that adds to the held amount only if enough is available is also safe. We chose the lock because the balance check stays in Java, where it is easier to read and extend.
+
+Layers of protection
+
+Layer	What it does
+Business rule	States what must always be true
+Row lock	Makes overlapping requests wait their turn
+Database constraints	Reject impossible values and duplicate rows, but cannot catch every mistake
+Automated tests	Fail in CI if someone removes the lock
+
+Tests we must have
+
+Many holds at once on one account: only the holds that fit the balance are accepted.
+The held amount always equals the sum of the account's active holds.
+The same hold requested many times at once: one hold is saved.
