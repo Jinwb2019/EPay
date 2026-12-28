@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Payment event, version 1",
+  "description": "Sent to the Kafka topic payment-events for every status change. The message key is paymentId. Consumers must ignore fields they do not know.",
+  "type": "object",
+  "required": ["eventId", "eventType", "eventVersion", "paymentId", "sequence", "occurredAt", "userId", "recipientName", "amountCents", "currency", "status", "paymentCreatedAt"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid", "description": "Stays the same if the event is sent again. Used to skip repeats." },
+    "eventType": { "enum": ["PaymentCreated", "PaymentHeld", "PaymentSubmitting", "PaymentSucceeded", "PaymentFailed", "PaymentRejected"] },
+    "eventVersion": { "const": 1 },
+    "paymentId": { "type": "string", "format": "uuid" },
+    "sequence": { "type": "integer", "minimum": 1, "description": "Order of events within one payment, starting at 1." },
+    "occurredAt": { "type": "integer", "description": "When the status changed, in milliseconds since 1970." },
+    "userId": { "type": "string", "description": "The sender." },
+    "recipientName": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Shown in the user's history. The recipient token is never sent in events." },
+    "amountCents": { "type": "integer", "minimum": 1, "maximum": 50000 },
+    "currency": { "const": "USD" },
+    "status": { "enum": ["CREATED", "HELD", "SUBMITTING", "SUCCEEDED", "FAILED", "REJECTED"] },
+    "failureReason": { "type": "string", "description": "Only for PaymentFailed and PaymentRejected." },
+    "paymentCreatedAt": { "type": "integer", "description": "When the payment was created, in milliseconds since 1970." }
+  },
+  "examples": [
+    {
+      "eventId": "7d9f1c1e-5b0a-4a53-9c3e-2f6f0b8f7a10",
+      "eventType": "PaymentSucceeded",
+      "eventVersion": 1,
+      "paymentId": "0b54c1de-93f1-4d5e-8f0b-6a3d2f1c9e77",
+      "sequence": 4,
+      "occurredAt": 1798056004000,
+      "userId": "user_9",
+      "recipientName": "Sam",
+      "amountCents": 8000,
+      "currency": "USD",
+      "status": "SUCCEEDED",
+      "paymentCreatedAt": 1798056000000
+    }
+  ]
+}

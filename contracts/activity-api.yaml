@@ -1,0 +1,135 @@
+openapi: 3.0.3
+info:
+  title: Activity API
+  version: 1.0.0
+  description: Payment history for users and payment timelines for support. Data can lag by up to 5 seconds.
+servers:
+  - url: http://localhost:8080
+security:
+  - userToken: []
+paths:
+  /v1/activity:
+    get:
+      operationId: getHistory
+      summary: Get the signed-in user's own payments, newest first
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: One page of payments
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryPage' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+  /v1/support/payment-search:
+    post:
+      operationId: searchPayments
+      summary: Find a user's payments by email
+      description: Needs the support role. Uses POST so that emails do not end up in URLs and access logs. It changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+                cursor: { type: string }
+      responses:
+        '200':
+          description: One page of payments. Empty if there is no such user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryPage' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/NotSupport' }
+  /v1/support/payments/{paymentId}:
+    get:
+      operationId: getTimeline
+      summary: Get one payment with every step
+      description: Needs the support role.
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The payment and its steps, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Timeline' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/NotSupport' }
+        '404':
+          description: No such payment
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  securitySchemes:
+    userToken: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: The nextCursor value from the previous page. Leave out for the first page.
+      schema: { type: string }
+  responses:
+    NotSignedIn:
+      description: The login token is missing or no longer valid.
+    NotSupport:
+      description: The user does not have the support role.
+  schemas:
+    HistoryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/HistoryItem' }
+        nextCursor: { type: string, description: Missing on the last page }
+    HistoryItem:
+      type: object
+      required: [paymentId, recipientName, amountCents, currency, status, createdAt]
+      properties:
+        paymentId: { type: string, format: uuid }
+        recipientName: { type: string, example: Sam }
+        amountCents: { type: integer, format: int64, example: 8000 }
+        currency: { type: string, enum: [USD] }
+        status: { type: string, enum: [PROCESSING, SUCCEEDED, FAILED, REJECTED] }
+        createdAt: { type: string, format: date-time }
+    Timeline:
+      allOf:
+        - $ref: '#/components/schemas/HistoryItem'
+        - type: object
+          required: [userId, internalStatus, steps]
+          properties:
+            userId: { type: string }
+            internalStatus: { type: string, enum: [CREATED, HELD, SUBMITTING, SUCCEEDED, FAILED, REJECTED] }
+            failureReason: { type: string }
+            steps:
+              type: array
+              items:
+                type: object
+                required: [type, at]
+                properties:
+                  type: { type: string, example: PaymentHeld }
+                  at: { type: string, format: date-time }
+    Problem:
+      type: object
+      description: Error format from RFC 9457. Spring Boot 3 supports it as ProblemDetail.
+      required: [title, status, code]
+      properties:
+        type: { type: string, default: "about:blank" }
+        title: { type: string, example: "Balance too low" }
+        status: { type: integer, example: 422 }
+        detail: { type: string }
+        code: { type: string, description: "Stable code for programs to check. Never check the title.", example: BALANCE_TOO_LOW }
