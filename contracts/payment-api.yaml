@@ -1,0 +1,120 @@
+openapi: 3.0.3
+info:
+  title: Payment API
+  version: 1.0.0
+  description: Send money and follow one payment. Called by the app through the gateway.
+servers:
+  - url: http://localhost:8080
+security:
+  - userToken: []
+paths:
+  /v1/payments:
+    post:
+      operationId: createPayment
+      summary: Send money
+      description: The sender comes from the login token, never from the request body.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Created by the app once per payment attempt. A retry sends the same key.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePayment' }
+      responses:
+        '202':
+          description: Accepted. Also returned if Ledger has not answered yet.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '200':
+          description: This key was used before with the same request. Returns that payment as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/Invalid' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '409':
+          description: This key was used before with a different amount or recipient. Code KEY_REUSED.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: The balance is too low and no money moved. Code BALANCE_TOO_LOW. A retry with the same key gets the same answer.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many requests. Sent by the gateway.
+  /v1/payments/{paymentId}:
+    get:
+      operationId: getPayment
+      summary: Get the live status of one of the user's own payments
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '404':
+          description: No such payment, or it belongs to someone else. The answer is the same for both, so it reveals nothing.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  securitySchemes:
+    userToken: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Invalid:
+      description: A field is missing or not allowed. Code INVALID_REQUEST.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotSignedIn:
+      description: The login token is missing or no longer valid.
+  schemas:
+    CreatePayment:
+      type: object
+      required: [amountCents, currency, recipient]
+      properties:
+        amountCents: { type: integer, format: int64, minimum: 1, maximum: 50000, example: 8000 }
+        currency: { type: string, enum: [USD] }
+        recipient:
+          type: object
+          required: [name, token]
+          properties:
+            name: { type: string, minLength: 1, maxLength: 100, example: Sam }
+            token: { type: string, description: "Stands for the bank account. Never the account number.", example: rcp_7f3a }
+    Payment:
+      type: object
+      required: [id, status, delayed, amountCents, currency, recipientName, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          description: What the user sees. CREATED, HELD and SUBMITTING are all shown as PROCESSING.
+          enum: [PROCESSING, SUCCEEDED, FAILED, REJECTED]
+        delayed: { type: boolean, description: True when still PROCESSING 30 seconds after createdAt. }
+        amountCents: { type: integer, format: int64, example: 8000 }
+        currency: { type: string, enum: [USD] }
+        recipientName: { type: string, example: Sam }
+        createdAt: { type: string, format: date-time }
+    Problem:
+      type: object
+      description: Error format from RFC 9457. Spring Boot 3 supports it as ProblemDetail.
+      required: [title, status, code]
+      properties:
+        type: { type: string, default: "about:blank" }
+        title: { type: string, example: "Balance too low" }
+        status: { type: integer, example: 422 }
+        detail: { type: string }
+        code: { type: string, description: "Stable code for programs to check. Never check the title.", example: BALANCE_TOO_LOW }

@@ -1,0 +1,99 @@
+openapi: 3.0.3
+info:
+  title: Ledger API
+  version: 1.0.0
+  description: Balances for the app, and holds for the Payment service. Held money is taken or released by Kafka events, not by this API.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/balance:
+    get:
+      operationId: getBalance
+      summary: Get the signed-in user's balance
+      security: [{ userToken: [] }]
+      responses:
+        '200':
+          description: The balance, always current
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Balance' }
+        '401':
+          description: The login token is missing or no longer valid.
+  /internal/v1/holds/{paymentId}:
+    put:
+      operationId: placeHold
+      summary: Hold money for a payment
+      description: For the Payment service only. The gateway does not expose /internal paths. Safe to repeat, because the payment ID is the key.
+      security: [{ serviceToken: [] }]
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaceHold' }
+      responses:
+        '201':
+          description: The money is now on hold
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hold' }
+        '200':
+          description: This payment already has the same hold. Nothing changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hold' }
+        '401':
+          description: The service token is missing or no longer valid.
+        '403':
+          description: The caller is not the Payment service.
+        '409':
+          description: This payment already has a hold with a different user or amount. Code HOLD_MISMATCH. This is a bug, so alert and do not retry.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: The hold is refused. Code BALANCE_TOO_LOW or ACCOUNT_NOT_FOUND. Payment moves to REJECTED.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  securitySchemes:
+    userToken: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT, description: Token for one service calling another }
+  schemas:
+    Balance:
+      type: object
+      required: [balanceCents, heldCents, availableCents, currency]
+      properties:
+        balanceCents: { type: integer, format: int64, example: 10000 }
+        heldCents: { type: integer, format: int64, example: 8000 }
+        availableCents: { type: integer, format: int64, description: Balance minus held, example: 2000 }
+        currency: { type: string, enum: [USD] }
+    PlaceHold:
+      type: object
+      required: [userId, amountCents, currency]
+      properties:
+        userId: { type: string }
+        amountCents: { type: integer, format: int64, minimum: 1, maximum: 50000 }
+        currency: { type: string, enum: [USD] }
+    Hold:
+      type: object
+      required: [paymentId, amountCents, status]
+      properties:
+        paymentId: { type: string, format: uuid }
+        amountCents: { type: integer, format: int64 }
+        status: { type: string, enum: [ACTIVE, CAPTURED, RELEASED] }
+    Problem:
+      type: object
+      description: Error format from RFC 9457. Spring Boot 3 supports it as ProblemDetail.
+      required: [title, status, code]
+      properties:
+        type: { type: string, default: "about:blank" }
+        title: { type: string, example: "Balance too low" }
+        status: { type: integer, example: 422 }
+        detail: { type: string }
+        code: { type: string, description: "Stable code for programs to check. Never check the title.", example: BALANCE_TOO_LOW }
